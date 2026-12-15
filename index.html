@@ -49,12 +49,15 @@ main{flex:1;display:flex;flex-direction:column;justify-content:space-between;pad
 .v small{font-size:11px;font-weight:400;color:var(--dim);margin-left:3px}
 .dial{position:relative;width:min(100%,50svh,460px);aspect-ratio:1}
 .dial svg{width:100%;height:100%;display:block;overflow:visible}
-#rose,#arrow{transform-origin:150px 150px}
 .n{font-variant-numeric:tabular-nums}
 #sw{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
 #hdg{font-size:11px;color:var(--acc);height:14px}
 .tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .tap:active{opacity:.5}
+#metar{font-size:11px;color:var(--ink);margin-top:6px;word-break:break-word;letter-spacing:.01em}
+#metar:empty{display:none}
+.rwy{width:3ch;font-size:16px;line-height:1;border-bottom:1px solid var(--dim)!important;text-align:center;color:var(--ink);cursor:text}
+.warn{color:var(--acc)}
 .dc{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none}
 #wspd{font-size:clamp(34px,11vw,60px);font-weight:300;line-height:1;letter-spacing:-.05em}
 #wdir{font-weight:700;color:var(--acc);margin-top:4px}
@@ -89,6 +92,7 @@ footer a{color:var(--dim);text-decoration:none}
     </div>
   </div>
   <div id="say"></div>
+  <div id="metar"></div>
   <div id="err"></div>
 
   <div class="mid">
@@ -97,15 +101,16 @@ footer a{color:var(--dim);text-decoration:none}
       <svg viewBox="0 0 300 300" aria-hidden="true">
         <g id="rose">
           <g id="ticks"></g>
-          <g font-size="16" font-weight="700" fill="#111" text-anchor="middle" font-family="JetBrains Mono,monospace">
+          <g id="card" font-size="16" font-weight="700" fill="#111" text-anchor="middle" font-family="JetBrains Mono,monospace" style="transition:opacity .4s">
             <text x="150" y="26" fill="#ff4d00">N</text><text x="284" y="156">E</text><text x="150" y="288">S</text><text x="16" y="156">W</text>
           </g>
+          <g id="npip" opacity="0" style="transition:opacity .4s"><text id="npt" x="150" y="31" text-anchor="middle" font-size="17" font-weight="700" fill="#ff4d00" font-family="JetBrains Mono,monospace">N</text></g>
           <g id="arrow">
             <path d="M150 34 L162 62 L150 55 L138 62 Z" fill="#ff4d00"/>
             <text x="150" y="252" text-anchor="middle" font-size="16" fill="#ff4d00" opacity=".45" font-family="JetBrains Mono,monospace">•</text>
           </g>
         </g>
-        <path d="M150 -6 L150 6" stroke="#111" stroke-width="2" id="lubber" opacity="0"/>
+        <path d="M150 4 L150 16" stroke="#111" stroke-width="2.5" id="lubber" opacity="0"/>
       </svg>
       <div class="dc"><div id="hdg">tap: /align</div><div id="wspd" class="n">--</div><div class="k" id="wun">mph</div><div id="wdir">—</div><div class="k" id="bf"></div></div>
     </div>
@@ -120,7 +125,8 @@ footer a{color:var(--dim);text-decoration:none}
 {
 const $=id=>document.getElementById(id);
 const store=(k,v)=>{try{v===undefined?v=localStorage.getItem(k):localStorage.setItem(k,v)}catch(e){}return v};
-let U=store('rn_u')||'F'; if(!['F','C','S'].includes(U))U='F';
+let U=store('rn_u')||'F'; if(!['F','C','S','A'].includes(U))U='F';
+let RWY=+(store('rn_rwy')||27);
 let loc=null,data=null,fetchedAt=0;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -160,12 +166,48 @@ const snowW=c=>(c.snowfall||0)*10/7;     // cm snow -> mm water
 
 /* ---------- formatting per mode ---------- */
 const T=c=>U==='F'?c*9/5+32:c;
-const W=k=>U==='F'?k/1.609:U==='S'?k/3.6:k;
-const WU=()=>U==='F'?'mph':U==='S'?'m/s':'km/h';
+const W=k=>U==='F'?k/1.609:U==='S'?k/3.6:U==='A'?k/1.852:k;
+const WU=()=>U==='F'?'mph':U==='S'?'m/s':U==='A'?'kt':'km/h';
 const visTxt=m=>m==null?'—':m<1000?'very poor':m<4000?'poor':m<10000?'moderate':m<20000?'good':'excellent';
 const uvTxt=u=>u<3?'low':u<6?'moderate':u<8?'high':u<11?'very high':'extreme';
 const beaufort=k=>{const b=[1,6,12,20,29,39,50,62,75,89,103,118];const n=b.findIndex(x=>k<x);
 return['Calm','Light air','Light breeze','Gentle breeze','Moderate breeze','Fresh breeze','Strong breeze','Near gale','Gale','Strong gale','Storm','Violent storm','Hurricane'][n<0?12:n]};
+
+/* ---------- aviation ---------- */
+const kt=k=>k/1.852;
+const ftOf=m=>m*3.28084;
+function cig(c){ // estimated ceiling ft AGL
+  const base=Math.max(100,Math.round((c.temperature_2m-c.dew_point_2m)*400/100)*100);
+  if((c.cloud_cover_low??0)>=50)return base;
+  if((c.cloud_cover_mid??0)>=50)return 8000;
+  if((c.cloud_cover_high??0)>=50)return 25000;
+  return null;
+}
+const visSM=m=>m==null?null:m/1609.34;
+function cat(c){const ce=cig(c),v=visSM(c.visibility)??10;
+  if((ce!=null&&ce<500)||v<1)return'LIFR';if((ce!=null&&ce<1000)||v<3)return'IFR';if((ce!=null&&ce<=3000)||v<=5)return'MVFR';return'VFR'}
+const altIn=c=>c.pressure_msl*0.02953;
+const elevFt=()=>ftOf(data?.elevation??0);
+const pAlt=c=>Math.round((29.92-altIn(c))*1000+elevFt());
+const dAlt=c=>{const isa=15-2*elevFt()/1000;return Math.round(pAlt(c)+120*(c.temperature_2m-isa))};
+function comp(c){const a=(c.wind_direction_10m-RWY*10)*Math.PI/180;
+  return{x:kt(c.wind_speed_10m)*Math.sin(a),h:kt(c.wind_speed_10m)*Math.cos(a),xg:kt(c.wind_gusts_10m)*Math.abs(Math.sin(a))}}
+const cov=p=>p<12?null:p<25?'FEW':p<50?'SCT':p<88?'BKN':'OVC';
+const WX={45:'FG',48:'FZFG',51:'-DZ',53:'DZ',55:'+DZ',56:'-FZDZ',57:'FZDZ',61:'-RA',63:'RA',65:'+RA',66:'-FZRA',67:'FZRA',71:'-SN',73:'SN',75:'+SN',77:'SG',80:'-SHRA',81:'SHRA',82:'+SHRA',85:'-SHSN',86:'+SHSN',95:'TS',96:'TSGR',99:'+TSGR'};
+function metar(c){
+  const off=data.utc_offset_seconds||0,u=new Date(Date.parse(c.time+':00Z')-off*1000);
+  const z=p2(u.getUTCDate())+p2(u.getUTCHours())+p2(u.getUTCMinutes())+'Z';
+  const sp=Math.round(kt(c.wind_speed_10m)),gs=Math.round(kt(c.wind_gusts_10m));
+  const wd=sp<3?'00000KT':String(Math.round(c.wind_direction_10m/10)*10%360||360).padStart(3,'0')+p2(sp)+(gs-sp>=10?'G'+p2(gs):'')+'KT';
+  const v=visSM(c.visibility);
+  const vs=v==null?'':v>=10?'10SM':v>=1?Math.floor(v)+'SM':v>=.75?'3/4SM':v>=.5?'1/2SM':v>=.25?'1/4SM':'M1/4SM';
+  let wx=WX[c.weather_code]||'';if(!wx&&v!=null&&v<5&&c.relative_humidity_2m>=90)wx='BR';
+  const lb=Math.max(100,Math.round((c.temperature_2m-c.dew_point_2m)*400/100)*100);
+  const sky=[[c.cloud_cover_low,lb],[c.cloud_cover_mid,8000],[c.cloud_cover_high,25000]]
+    .map(([p,h])=>cov(p??0)?cov(p)+String(Math.round(h/100)).padStart(3,'0'):null).filter(Boolean);
+  const tt=x=>{const r=Math.round(x);return(r<0?'M':'')+p2(Math.abs(r))};
+  return ['MDL',z,wd,vs,wx,sky.length?sky.join(' '):'CLR',tt(c.temperature_2m)+'/'+tt(c.dew_point_2m),'A'+Math.round(altIn(c)*100),'RMK MODEL DERIVED / NOT FOR NAV'].filter(Boolean).join(' ');
+}
 
 // item: key, label, number|null, decimals, unit, text(if not numeric)
 const I=(key,k,n,dp,u,txt)=>({key,k,n,dp,u,txt});
@@ -173,6 +215,19 @@ const I=(key,k,n,dp,u,txt)=>({key,k,n,dp,u,txt});
 function items(c){
   const pr=rate(c.precipitation||0),rn=rate(c.rain||0),sh=rate(c.showers||0),sn=rate(snowW(c));
   const vis=c.visibility;
+  if(U==='A'){
+    const ce=cig(c),cp=comp(c),v=visSM(vis),k=cat(c);
+    const ws=kt(c.wind_speed_120m??0),wsd=Math.round(c.wind_direction_120m??0);
+    return {
+      L:[I('gst','_ GST:',kt(c.wind_gusts_10m),0,'kt'),I('cig','_ CIG:',ce,0,ce==null?'':'ft est',ce==null?'none':null)],
+      R:[I('vis','VIS: _',v==null?null:Math.min(v,10),v!=null&&v<3?1:0,v!=null&&v>=10?'SM+':'SM'),I('cat','CAT: _',null,0,'',k)],
+      B:[I('alt','• ALT:',altIn(c),2,'inHg'),I('qnh','• QNH:',c.pressure_msl,0,'hPa'),I('qfe','• QFE:',c.surface_pressure,0,'hPa'),
+         I('da','• DA:',dAlt(c),0,'ft'),I('pa','• PA:',pAlt(c),0,'ft'),I('fzl','• FZL:',ftOf(c.freezing_level_height??0),0,'ft'),
+         I('xw',`/ XW <input class="rwy" id="rwy" inputmode="numeric" maxlength="2" aria-label="Runway number" value="${p2(RWY)}">:`,Math.abs(cp.x),0,(cp.x>=0?'R':'L')+' · G'+Math.round(cp.xg)),
+         I('hw','/ '+(cp.h>=0?'HWD:':'TWD:'),Math.abs(cp.h),0,'kt'),
+         I('ws','/ 400FT:',ws,0,'kt @'+String(wsd).padStart(3,'0')+'°')]
+    };
+  }
   if(U==='S') return {
     L:[I('gst','_ GST:',c.wind_gusts_10m/3.6,1,'m/s'),I('pcp','_ DRP:',drops(pr),0,'/m²·s')],
     R:[I('vis','VIS: _',vis==null?null:(vis>=10000?vis/1000:vis),vis>=10000?0:0,vis>=10000?'km':'m'),I('hum','H₂O: _',absHum(c),1,'g/m³')],
@@ -206,8 +261,14 @@ const cell=x=>`<div><div class="k">${x.k}</div><div class="v"><span class="n" da
 function fill(id,arr){
   const el=$(id),sig=arr.map(x=>x.key+x.u).join();
   if(el.dataset.sig!==sig){el.innerHTML=arr.map(cell).join('');el.dataset.sig=sig}
+  const ri=el.querySelector('#rwy');
+  if(ri&&!ri.dataset.w){ri.dataset.w=1;
+    ri.addEventListener('click',e=>e.stopPropagation());
+    ri.addEventListener('change',()=>{let n=parseInt(ri.value,10);if(!(n>=1&&n<=36))n=RWY;RWY=n;ri.value=p2(n);store('rn_rwy',n);click();render()});
+    ri.addEventListener('keydown',e=>{if(e.key==='Enter')ri.blur()});}
   arr.forEach(x=>{const s=el.querySelector(`[data-key="${x.key}"]`);
-    if(x.n==null&&x.txt!=null){s.textContent=x.txt;prev[x.key]=null}else roll(s,x.key,x.n,x.dp)});
+    if(x.n==null&&x.txt!=null){s.textContent=x.txt;prev[x.key]=null}else roll(s,x.key,x.n,x.dp);
+    s.classList.toggle('warn',x.key==='cat'&&x.txt!=='VFR')});
 }
 
 function feelSentence(c){
@@ -224,20 +285,21 @@ function feelSentence(c){
 
 let windDir=0;
 function render(){
-  $('unit').textContent=U==='F'?'°F':U==='C'?'°C':'SI';
+  $('unit').textContent=U==='F'?'°F':U==='C'?'°C':U==='S'?'SI':'AVN';
   if(!data)return;
   const c=data.current;
-  roll($('temp'),'temp',T(c.temperature_2m),U==='S'?1:0,'°');
-  roll($('fl'),'fl',T(c.apparent_temperature),U==='S'?1:0,'°');
+  roll($('temp'),'temp',T(c.temperature_2m),U==='S'||U==='A'?1:0,'°');
+  roll($('fl'),'fl',T(c.apparent_temperature),U==='S'||U==='A'?1:0,'°');
   $('cond').textContent=(WMO[c.weather_code]||'—')+(c.is_day===0?' / night':' / day');
-  $('say').textContent=feelSentence(c);
+  $('say').textContent=U==='A'?'— '+cat(c)+(cp=>`: ${Math.round(Math.abs(cp.x))} kt ${cp.x>=0?'right':'left'} crosswind on RWY ${p2(RWY)}, ${Math.round(Math.abs(cp.h))} kt ${cp.h>=0?'headwind':'tailwind'}.`)(comp(c))+(c.cape>500?' CAPE '+Math.round(c.cape)+' J/kg: convective.':''):feelSentence(c);
   roll($('wspd'),'wspd',W(c.wind_speed_10m),U==='S'?1:0);
+  $('metar').textContent=U==='A'?metar(c):'';
   $('wun').textContent=WU();
-  $('bf').textContent=U==='S'?'push: '+push(c).toFixed(1)+' kg':beaufort(c.wind_speed_10m);
+  $('bf').textContent=U==='S'?'push: '+push(c).toFixed(1)+' kg':U==='A'?'gust: '+Math.round(kt(c.wind_gusts_10m))+' kt / spread: '+Math.round(c.temperature_2m-c.dew_point_2m)+'°':beaufort(c.wind_speed_10m);
   $('wdir').textContent=String(Math.round(c.wind_direction_10m)).padStart(3,'0')+'° — '+DIRS[Math.round(c.wind_direction_10m/22.5)%16];
   windDir=(c.wind_direction_10m+180)%360;
   const it=items(c);fill('L',it.L);fill('R',it.R);fill('B',it.B);
-  $('ft').textContent=U==='S'?'-- SI: physical units':'-- live: no forecast';
+  $('ft').textContent=U==='S'?'-- SI: physical units':U==='A'?'-- AVN: not for flight planning':'-- live: no forecast';
   tick();
 }
 
@@ -245,13 +307,13 @@ function render(){
 let heading=null,roseA=0,roseV=0,arrA=0,arrV=0,lastCard=null,aligned=false;
 const near=(from,to)=>from+((((to-from)%360)+540)%360-180);
 (function loop(){
-  const targetRose=heading==null?0:-heading;
-  const tr=near(roseA,targetRose),ta=near(arrA,windDir);
+  const hd=heading==null?0:heading;
+  const tr=near(roseA,-hd),ta=near(arrA,windDir-hd);
   if(reduce){roseA=tr;arrA=ta}else{
     roseV=(roseV+(tr-roseA)*.08)*.78;roseA+=roseV;
     arrV=(arrV+(ta-arrA)*.05)*.82;arrA+=arrV;
   }
-  $('rose').setAttribute('transform',`rotate(${roseA.toFixed(2)} 150 150)`);
+  {const r=roseA*Math.PI/180;$('npt').setAttribute('x',(150+Math.sin(r)*137).toFixed(1));$('npt').setAttribute('y',(156-Math.cos(r)*137).toFixed(1));}
   $('arrow').setAttribute('transform',`rotate(${arrA.toFixed(2)} 150 150)`);
   if(heading!=null){
     const h=Math.round(heading);
@@ -274,14 +336,14 @@ function onOrient(e){
 }
 async function align(){
   click(true);
-  if(aligned){aligned=false;heading=null;$('hdg').textContent='tap: /align';$('lubber').setAttribute('opacity',0);
+  if(aligned){aligned=false;heading=null;$('hdg').textContent='tap: /align';$('lubber').setAttribute('opacity',0);$('npip').setAttribute('opacity',0);$('card').style.opacity=1;
     removeEventListener('deviceorientation',onOrient);removeEventListener('deviceorientationabsolute',onOrient);return}
   try{
     if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
       const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted'){$('hdg').textContent='_ compass denied';return}
     }
     addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
-    aligned=true;$('hdg').textContent='aligning_';$('lubber').setAttribute('opacity',1);
+    aligned=true;$('hdg').textContent='aligning_';$('lubber').setAttribute('opacity',1);$('npip').setAttribute('opacity',1);$('card').style.opacity=.12;
     setTimeout(()=>{if(aligned&&heading==null)$('hdg').textContent='_ no compass';},2500);
   }catch(e){$('hdg').textContent='_ no compass'}
 }
@@ -305,7 +367,7 @@ function tick(){
 async function load(){
   if(!loc)return;
   $('err').textContent='';
-  const v='temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index,is_day';
+  const v='temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index,is_day,surface_pressure,freezing_level_height,cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_120m,wind_direction_120m,cape';
   try{
     const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=${v}&timezone=auto&forecast_days=1`);
     if(!r.ok)throw new Error(r.status);
@@ -334,7 +396,7 @@ function useGPS(){
 function openSearch(){$('sbox').classList.add('on');$('q').focus()}
 $('srch').onclick=()=>{click();$('sbox').classList.toggle('on');if($('sbox').classList.contains('on'))$('q').focus()};
 $('gps').onclick=()=>{click();useGPS()};
-$('unit').onclick=()=>{click(true);U=U==='F'?'C':U==='C'?'S':'F';store('rn_u',U);for(const k in prev)prev[k]=null;render()};
+$('unit').onclick=()=>{click(true);U=U==='F'?'C':U==='C'?'S':U==='S'?'A':'F';store('rn_u',U);for(const k in prev)prev[k]=null;render()};
 
 let st;
 $('q').oninput=()=>{clearTimeout(st);const q=$('q').value.trim();if(q.length<2){$('res').innerHTML='';return}
