@@ -19,7 +19,7 @@ button,input{font:inherit;color:inherit;background:none;border:0;padding:0;curso
 .d{color:var(--dim)}.a{color:var(--acc)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-header{display:flex;align-items:center;gap:14px;min-height:36px}
+header{display:flex;align-items:center;gap:12px;min-height:36px}
 #place{flex:1;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;letter-spacing:.04em}
 #live{color:var(--dim)}
 #coord{font-size:11px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -49,7 +49,12 @@ main{flex:1;display:flex;flex-direction:column;justify-content:space-between;pad
 .v small{font-size:11px;font-weight:400;color:var(--dim);margin-left:3px}
 .dial{position:relative;width:min(100%,50svh,460px);aspect-ratio:1}
 .dial svg{width:100%;height:100%;display:block;overflow:visible}
-#arrow{transform-origin:150px 150px;transition:transform 1.4s cubic-bezier(.3,1.3,.5,1)}
+#rose,#arrow{transform-origin:150px 150px}
+.n{font-variant-numeric:tabular-nums}
+#sw{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+#hdg{font-size:11px;color:var(--acc);height:14px}
+.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tap:active{opacity:.5}
 .dc{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none}
 #wspd{font-size:clamp(34px,11vw,60px);font-weight:300;line-height:1;letter-spacing:-.05em}
 #wdir{font-weight:700;color:var(--acc);margin-top:4px}
@@ -61,6 +66,7 @@ footer a{color:var(--dim);text-decoration:none}
 </style>
 </head>
 <body>
+<label id="swl" aria-hidden="true"><input type="checkbox" switch id="sw" tabindex="-1"></label>
 <header>
   <div id="place">// locating_</div>
   <div id="live"><span id="dot">•</span> <span id="age">live</span></div>
@@ -76,10 +82,10 @@ footer a{color:var(--dim);text-decoration:none}
 
 <main>
   <div class="top">
-    <div id="temp">--°</div>
+    <div id="temp" class="n">--°</div>
     <div class="tr">
       <div id="cond">acquiring_</div>
-      <div><span class="d">feels: </span><b id="fl">--°</b></div>
+      <div><span class="d">feels: </span><b id="fl" class="n">--°</b></div>
     </div>
   </div>
   <div id="say"></div>
@@ -87,32 +93,52 @@ footer a{color:var(--dim);text-decoration:none}
 
   <div class="mid">
     <div class="side" id="L"></div>
-    <div class="dial">
-      <svg viewBox="0 0 300 300" aria-label="Wind direction dial">
-        <g id="ticks"></g>
-        <g font-size="16" font-weight="700" fill="#111" text-anchor="middle" font-family="JetBrains Mono,monospace">
-          <text x="150" y="26">N</text><text x="284" y="156">E</text><text x="150" y="288">S</text><text x="16" y="156">W</text>
+    <div class="dial tap" id="dial" role="button" aria-label="Tap to align dial with your phone's compass">
+      <svg viewBox="0 0 300 300" aria-hidden="true">
+        <g id="rose">
+          <g id="ticks"></g>
+          <g font-size="16" font-weight="700" fill="#111" text-anchor="middle" font-family="JetBrains Mono,monospace">
+            <text x="150" y="26" fill="#ff4d00">N</text><text x="284" y="156">E</text><text x="150" y="288">S</text><text x="16" y="156">W</text>
+          </g>
+          <g id="arrow">
+            <path d="M150 34 L162 62 L150 55 L138 62 Z" fill="#ff4d00"/>
+            <text x="150" y="252" text-anchor="middle" font-size="16" fill="#ff4d00" opacity=".45" font-family="JetBrains Mono,monospace">•</text>
+          </g>
         </g>
-        <g id="arrow">
-          <path d="M150 34 L162 62 L150 55 L138 62 Z" fill="#ff4d00"/>
-          <text x="150" y="252" text-anchor="middle" font-size="16" fill="#ff4d00" opacity=".45" font-family="JetBrains Mono,monospace">•</text>
-        </g>
+        <path d="M150 -6 L150 6" stroke="#111" stroke-width="2" id="lubber" opacity="0"/>
       </svg>
-      <div class="dc"><div id="wspd">--</div><div class="k" id="wun">mph</div><div id="wdir">—</div><div class="k" id="bf"></div></div>
+      <div class="dc"><div id="hdg">tap: /align</div><div id="wspd" class="n">--</div><div class="k" id="wun">mph</div><div id="wdir">—</div><div class="k" id="bf"></div></div>
     </div>
     <div class="side r" id="R"></div>
   </div>
 
   <div class="bot" id="B"></div>
 </main>
-<footer><span>-- live: no forecast</span><a href="https://open-meteo.com/">src: open-meteo</a></footer>
+<footer><span id="ft">-- live: no forecast</span><a href="https://open-meteo.com/">src: open-meteo</a></footer>
 
 <script>
 {
 const $=id=>document.getElementById(id);
-let U=(()=>{try{return localStorage.getItem('rn_u')||'F'}catch(e){return 'F'}})();
+const store=(k,v)=>{try{v===undefined?v=localStorage.getItem(k):localStorage.setItem(k,v)}catch(e){}return v};
+let U=store('rn_u')||'F'; if(!['F','C','S'].includes(U))U='F';
 let loc=null,data=null,fetchedAt=0;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/* ---------- click + haptic (Measure-style) ---------- */
+let ac;
+function click(strong){
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+    o.type='square';o.frequency.setValueAtTime(strong?2400:1800,t);
+    g.gain.setValueAtTime(strong?.07:.04,t);g.gain.exponentialRampToValueAtTime(.0001,t+.025);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.03);
+  }catch(e){}
+  try{ if(navigator.vibrate)navigator.vibrate(strong?12:6); else $('sw').click(); }catch(e){}
+}
+$('sw').addEventListener('click',e=>e.stopPropagation());
+
+/* ---------- dial ticks ---------- */
 let t='';for(let i=0;i<72;i++){if(i%18===0)continue;const a=i*5*Math.PI/180,m=i%6===0;
 t+=`<circle cx="${(150+Math.sin(a)*122).toFixed(1)}" cy="${(150-Math.cos(a)*122).toFixed(1)}" r="${m?2.2:1.1}" fill="${m?'#111':'#c4c4c4'}"/>`}
 $('ticks').innerHTML=t;
@@ -121,70 +147,151 @@ const WMO={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48
 const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
 const DIRN=['north','north-northeast','northeast','east-northeast','east','east-southeast','southeast','south-southeast','south','south-southwest','southwest','west-southwest','west','west-northwest','northwest','north-northwest'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
 
-const T=c=>U==='F'?Math.round(c*9/5+32):Math.round(c);
-const W=k=>U==='F'?Math.round(k/1.609):Math.round(k);
-const WU=()=>U==='F'?'mph':'km/h';
-const P=mm=>U==='F'?(mm/25.4).toFixed(2):mm.toFixed(1);
-const PU=()=>U==='F'?'in':'mm';
-const V=m=>{if(m==null)return['—',''];if(U==='F'){const mi=m/1609;return[mi>=10?Math.round(mi):mi.toFixed(1),'mi']}const km=m/1000;return[km>=10?Math.round(km):km.toFixed(1),'km']};
+/* ---------- physics helpers (SI mode) ---------- */
+const air=c=>c.pressure_msl*100/(287.05*(c.temperature_2m+273.15));          // kg/m3
+const absHum=c=>{const T=c.temperature_2m;return 6.112*Math.exp(17.67*T/(T+243.5))*c.relative_humidity_2m*2.1674/(273.15+T)}; // g/m3
+const rate=mm=>mm*4;                     // mm per 15 min -> mm/h
+const gms=mmh=>mmh*1000/3600;            // mm/h of water -> g per m2 per s
+const drops=mmh=>gms(mmh)/0.0042;        // ~2 mm drop = 4.2 mg
+const push=c=>0.5*air(c)*Math.pow(c.wind_speed_10m/3.6,2)*0.7/9.81; // kg-force on a standing person (~0.7 m2, Cd 1)
+const snowW=c=>(c.snowfall||0)*10/7;     // cm snow -> mm water
+
+/* ---------- formatting per mode ---------- */
+const T=c=>U==='F'?c*9/5+32:c;
+const W=k=>U==='F'?k/1.609:U==='S'?k/3.6:k;
+const WU=()=>U==='F'?'mph':U==='S'?'m/s':'km/h';
+const visTxt=m=>m==null?'—':m<1000?'very poor':m<4000?'poor':m<10000?'moderate':m<20000?'good':'excellent';
+const uvTxt=u=>u<3?'low':u<6?'moderate':u<8?'high':u<11?'very high':'extreme';
 const beaufort=k=>{const b=[1,6,12,20,29,39,50,62,75,89,103,118];const n=b.findIndex(x=>k<x);
 return['Calm','Light air','Light breeze','Gentle breeze','Moderate breeze','Fresh breeze','Strong breeze','Near gale','Gale','Strong gale','Storm','Violent storm','Hurricane'][n<0?12:n]};
-const visTxt=m=>m==null?'':m<1000?'Very poor':m<4000?'Poor':m<10000?'Moderate':m<20000?'Good':'Excellent';
-const uvTxt=u=>u<3?'Low':u<6?'Moderate':u<8?'High':u<11?'Very high':'Extreme';
+
+// item: key, label, number|null, decimals, unit, text(if not numeric)
+const I=(key,k,n,dp,u,txt)=>({key,k,n,dp,u,txt});
+
+function items(c){
+  const pr=rate(c.precipitation||0),rn=rate(c.rain||0),sh=rate(c.showers||0),sn=rate(snowW(c));
+  const vis=c.visibility;
+  if(U==='S') return {
+    L:[I('gst','_ GST:',c.wind_gusts_10m/3.6,1,'m/s'),I('pcp','_ DRP:',drops(pr),0,'/m²·s')],
+    R:[I('vis','VIS: _',vis==null?null:(vis>=10000?vis/1000:vis),vis>=10000?0:0,vis>=10000?'km':'m'),I('hum','H₂O: _',absHum(c),1,'g/m³')],
+    B:[I('dew','• DEW:',c.dew_point_2m,1,'°C'),I('prs','• PRS:',c.pressure_msl*100/98066.5,3,'kg/cm²'),I('uv','• UV:',(c.uv_index||0)*25,0,'mW/m²'),
+       I('air','• AIR:',air(c),2,'kg/m³'),I('cld','• CLD:',c.cloud_cover,0,'%'),I('ran','/ RAN:',gms(rn),2,'g/m²·s'),
+       I('shw','/ SHW:',gms(sh),2,'g/m²·s'),I('snw','/ SNW:',gms(sn),2,'g/m²·s'),I('tk','/ ABS:',c.temperature_2m+273.15,1,'K')]
+  };
+  const im=U==='F';
+  const vv=vis==null?null:im?vis/1609:vis/1000;
+  return {
+    L:[I('gst','_ GST:',W(c.wind_gusts_10m),0,WU()),I('pcp','_ PCP:',im?pr/25.4:pr,im?2:1,im?'in/h':'mm/h')],
+    R:[I('vis','VIS: _',vv,vv!=null&&vv<10?1:0,im?'mi':'km'),I('hum','HUM: _',c.relative_humidity_2m,0,'%')],
+    B:[I('dew','• DEW:',T(c.dew_point_2m),0,'°'),I('prs','• PRS:',im?c.pressure_msl*0.02953:c.pressure_msl,im?2:0,im?'inHg':'hPa'),
+       I('uv','• UV:',c.uv_index||0,1,uvTxt(c.uv_index||0)),I('sgt','• SGT:',null,0,'',visTxt(vis)),I('cld','• CLD:',c.cloud_cover,0,'%'),
+       I('ran','/ RAN:',im?rn/25.4:rn,im?2:1,im?'in/h':'mm/h'),I('shw','/ SHW:',im?sh/25.4:sh,im?2:1,im?'in/h':'mm/h'),
+       I('snw','/ SNW:',im?rate(c.snowfall||0)/2.54:rate(c.snowfall||0),1,im?'in/h':'cm/h'),I('sun','/ SUN:',null,0,'',c.is_day?'up':'down')]
+  };
+}
+
+/* ---------- rolling numbers ---------- */
+const prev={};
+const fmt=(n,dp)=>n==null||!isFinite(n)?'—':(Math.abs(n)>=1000&&dp===0?Math.round(n).toLocaleString('en-US'):n.toFixed(dp));
+function roll(el,key,to,dp,suffix=''){
+  const from=prev[key];prev[key]=to;
+  if(to==null||from==null||reduce||from===to){el.textContent=fmt(to,dp)+suffix;return}
+  const t0=performance.now(),dur=700;
+  (function f(now){const p=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-p,4);
+    el.textContent=fmt(from+(to-from)*e,dp)+suffix;if(p<1)requestAnimationFrame(f)})(t0);
+}
+const cell=x=>`<div><div class="k">${x.k}</div><div class="v"><span class="n" data-key="${x.key}"></span>${x.u?`<small>${esc(x.u)}</small>`:''}</div></div>`;
+function fill(id,arr){
+  const el=$(id),sig=arr.map(x=>x.key+x.u).join();
+  if(el.dataset.sig!==sig){el.innerHTML=arr.map(cell).join('');el.dataset.sig=sig}
+  arr.forEach(x=>{const s=el.querySelector(`[data-key="${x.key}"]`);
+    if(x.n==null&&x.txt!=null){s.textContent=x.txt;prev[x.key]=null}else roll(s,x.key,x.n,x.dp)});
+}
 
 function feelSentence(c){
   const f=c.apparent_temperature,a=c.temperature_2m,w=c.wind_speed_10m;
   const base=f<-15?'Dangerously cold':f<-5?'Bitterly cold':f<2?'Freezing':f<8?'Cold':f<14?'Chilly':f<19?'Cool':f<24?'Comfortable':f<29?'Warm':f<34?'Hot':'Very hot';
-  const n=Math.abs(T(f)-T(a));let why='';
-  if(f-a<=-1.5)why=w>15?` — wind makes it feel ${n}° colder`:` — feels ${n}° colder than the air`;
-  else if(f-a>=1.5)why=` — humidity makes it feel ${n}° warmer`;
-  const wind=w<2?' Still air.':` Wind from the ${DIRN[Math.round(c.wind_direction_10m/22.5)%16]}${c.wind_gusts_10m-w>15?', gusty':''}.`;
-  return base+why+'.'+wind;
+  const n=Math.abs(Math.round(T(f))-Math.round(T(a)));let why='';
+  if(f-a<=-1.5)why=w>15?`: wind makes it feel ${n}° colder`:`: feels ${n}° colder than the air`;
+  else if(f-a>=1.5)why=`: humidity makes it feel ${n}° warmer`;
+  let tail;
+  if(U==='S') tail=w<2?' Still air.':` Wind from the ${DIRN[Math.round(c.wind_direction_10m/22.5)%16]} pushing ${push(c).toFixed(1)} kg on you.`;
+  else tail=w<2?' Still air.':` Wind from the ${DIRN[Math.round(c.wind_direction_10m/22.5)%16]}${c.wind_gusts_10m-w>15?', gusty':''}.`;
+  return '— '+base+why+'.'+tail;
 }
 
-const it=(k,v,u)=>`<div><div class="k">${k}</div><div class="v">${v}${u?`<small>${u}</small>`:''}</div></div>`;
-
+let windDir=0;
 function render(){
+  $('unit').textContent=U==='F'?'°F':U==='C'?'°C':'SI';
   if(!data)return;
   const c=data.current;
-  $('unit').textContent=U==='F'?'°F':'°C';
-  $('temp').textContent=T(c.temperature_2m)+'°';
-  $('fl').textContent=T(c.apparent_temperature)+'°';
+  roll($('temp'),'temp',T(c.temperature_2m),U==='S'?1:0,'°');
+  roll($('fl'),'fl',T(c.apparent_temperature),U==='S'?1:0,'°');
   $('cond').textContent=(WMO[c.weather_code]||'—')+(c.is_day===0?' / night':' / day');
-  $('say').textContent='— '+feelSentence(c).replace(' — ',': ');
-  $('wspd').textContent=W(c.wind_speed_10m);
-  $('wun').textContent=WU();$('bf').textContent=beaufort(c.wind_speed_10m);
+  $('say').textContent=feelSentence(c);
+  roll($('wspd'),'wspd',W(c.wind_speed_10m),U==='S'?1:0);
+  $('wun').textContent=WU();
+  $('bf').textContent=U==='S'?'push: '+push(c).toFixed(1)+' kg':beaufort(c.wind_speed_10m);
   $('wdir').textContent=String(Math.round(c.wind_direction_10m)).padStart(3,'0')+'° — '+DIRS[Math.round(c.wind_direction_10m/22.5)%16];
-  $('arrow').style.transform=`rotate(${(c.wind_direction_10m+180)%360}deg)`;
-  const [vv,vu]=V(c.visibility);
-  const pr=c.precipitation||0;
-  const pType=c.snowfall>0?'Snow':c.showers>0?'Showers':c.rain>0?'Rain':pr>0?'Precip':'None';
-  $('L').innerHTML=[
-    it('_ GST:',W(c.wind_gusts_10m),WU()),
-    it('_ PCP:',P(pr),PU())
-  ].join('');
-  $('R').innerHTML=[
-    it('VIS: _',vv,vu),
-    it('HUM: _',Math.round(c.relative_humidity_2m),'%')
-  ].join('');
-  $('B').innerHTML=[
-    it('• DEW:',T(c.dew_point_2m)+'°',''),
-    it('• PRS:',U==='F'?(c.pressure_msl*0.02953).toFixed(2):Math.round(c.pressure_msl),U==='F'?'inHg':'hPa'),
-    it('• UV:',c.uv_index!=null?c.uv_index.toFixed(1):'—',c.uv_index!=null?uvTxt(c.uv_index).toLowerCase():''),
-    it('• SGT:',visTxt(c.visibility).toLowerCase(),''),
-    it('• CLD:',Math.round(c.cloud_cover),'%'),
-    it('/ RAN:',P(c.rain||0),PU()),
-    it('/ SHW:',P(c.showers||0),PU()),
-    it('/ SNW:',U==='F'?((c.snowfall||0)/2.54).toFixed(1):(c.snowfall||0).toFixed(1),U==='F'?'in':'cm'),
-    it('/ SUN:',c.is_day?'up':'down','')
-  ].join('');
+  windDir=(c.wind_direction_10m+180)%360;
+  const it=items(c);fill('L',it.L);fill('R',it.R);fill('B',it.B);
+  $('ft').textContent=U==='S'?'-- SI: physical units':'-- live: no forecast';
   tick();
 }
 
+/* ---------- spring animation for dial (rose follows compass, arrow follows wind) ---------- */
+let heading=null,roseA=0,roseV=0,arrA=0,arrV=0,lastCard=null,aligned=false;
+const near=(from,to)=>from+((((to-from)%360)+540)%360-180);
+(function loop(){
+  const targetRose=heading==null?0:-heading;
+  const tr=near(roseA,targetRose),ta=near(arrA,windDir);
+  if(reduce){roseA=tr;arrA=ta}else{
+    roseV=(roseV+(tr-roseA)*.08)*.78;roseA+=roseV;
+    arrV=(arrV+(ta-arrA)*.05)*.82;arrA+=arrV;
+  }
+  $('rose').setAttribute('transform',`rotate(${roseA.toFixed(2)} 150 150)`);
+  $('arrow').setAttribute('transform',`rotate(${arrA.toFixed(2)} 150 150)`);
+  if(heading!=null){
+    const h=Math.round(heading);
+    $('hdg').textContent='HDG: '+String(((h%360)+360)%360).padStart(3,'0')+'°';
+    const card=Math.round((((h%360)+360)%360)/90)%4, dist=Math.abs(((h%90)+90)%90);
+    const onCard=dist<3||dist>87;
+    if(onCard&&lastCard!==card){click(true);lastCard=card}
+    if(!onCard&&dist>10&&dist<80)lastCard=null;
+  }
+  requestAnimationFrame(loop);
+})();
+
+function onOrient(e){
+  let h=null;
+  if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;
+  else if(e.absolute&&e.alpha!=null)h=360-e.alpha;
+  if(h==null)return;
+  const so=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+  heading=(h+so+360)%360;
+}
+async function align(){
+  click(true);
+  if(aligned){aligned=false;heading=null;$('hdg').textContent='tap: /align';$('lubber').setAttribute('opacity',0);
+    removeEventListener('deviceorientation',onOrient);removeEventListener('deviceorientationabsolute',onOrient);return}
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted'){$('hdg').textContent='_ compass denied';return}
+    }
+    addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
+    aligned=true;$('hdg').textContent='aligning_';$('lubber').setAttribute('opacity',1);
+    setTimeout(()=>{if(aligned&&heading==null)$('hdg').textContent='_ no compass';},2500);
+  }catch(e){$('hdg').textContent='_ no compass'}
+}
+$('dial').onclick=align;
+$('dial').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();align()}};
+$('dial').tabIndex=0;
+
+/* ---------- clock / coords ---------- */
 const dms=(v,p,n,w)=>{const a=Math.abs(v),d=Math.floor(a),mf=(a-d)*60,m=Math.floor(mf),sc=Math.round((mf-m)*60);
-  return String(d).padStart(w,'0')+'°'+String(m).padStart(2,'0')+"'"+String(Math.min(sc,59)).padStart(2,'0')+'"'+(v>=0?p:n)};
-const p2=n=>String(n).padStart(2,'0');
+  return String(d).padStart(w,'0')+'°'+p2(m)+"'"+p2(Math.min(sc,59))+'"'+(v>=0?p:n)};
 function tick(){
   const d=new Date();
   const clk=p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds());
@@ -194,6 +301,7 @@ function tick(){
   $('age').textContent='t+'+p2(Math.floor(s/60))+':'+p2(s%60);
 }
 
+/* ---------- data ---------- */
 async function load(){
   if(!loc)return;
   $('err').textContent='';
@@ -204,7 +312,6 @@ async function load(){
     data=await r.json();fetchedAt=Date.now();render();
   }catch(e){$('err').textContent='_ link lost / retrying'}
 }
-
 async function nameFor(lat,lon){
   try{
     const r=await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
@@ -212,26 +319,22 @@ async function nameFor(lat,lon){
     return [j.city||j.locality,(j.principalSubdivisionCode||'').split('-')[1]||j.principalSubdivision].filter(Boolean).join(', ')||'Your location';
   }catch(e){return 'Your location'}
 }
-
 function useGPS(){
   if(!navigator.geolocation){$('place').textContent='// no signal_';openSearch();return}
   $('place').textContent='// locating_';
   navigator.geolocation.getCurrentPosition(async p=>{
     loc={lat:p.coords.latitude.toFixed(4),lon:p.coords.longitude.toFixed(4)};
-    $('sbox').classList.remove('on');
-    load();
+    $('sbox').classList.remove('on');load();
     $('place').textContent='// '+await nameFor(loc.lat,loc.lon);
   },()=>{
     $('place').textContent='// no signal_';
-    $('err').textContent='_ allow location or /find a city';
-    openSearch();
+    $('err').textContent='_ allow location or /find a city';openSearch();
   },{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
 }
-
 function openSearch(){$('sbox').classList.add('on');$('q').focus()}
-$('srch').onclick=()=>{$('sbox').classList.toggle('on');if($('sbox').classList.contains('on'))$('q').focus()};
-$('gps').onclick=useGPS;
-$('unit').onclick=()=>{U=U==='F'?'C':'F';try{localStorage.setItem('rn_u',U)}catch(e){}render()};
+$('srch').onclick=()=>{click();$('sbox').classList.toggle('on');if($('sbox').classList.contains('on'))$('q').focus()};
+$('gps').onclick=()=>{click();useGPS()};
+$('unit').onclick=()=>{click(true);U=U==='F'?'C':U==='C'?'S':'F';store('rn_u',U);for(const k in prev)prev[k]=null;render()};
 
 let st;
 $('q').oninput=()=>{clearTimeout(st);const q=$('q').value.trim();if(q.length<2){$('res').innerHTML='';return}
@@ -239,15 +342,15 @@ $('q').oninput=()=>{clearTimeout(st);const q=$('q').value.trim();if(q.length<2){
     try{
       const r=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en`);
       const j=await r.json();
-      $('res').innerHTML=(j.results||[]).map((x,i)=>`<button data-i="${i}">${esc(x.name)} <small>${esc([x.admin1,x.country].filter(Boolean).join(', '))}</small></button>`).join('')||'<p>No matches</p>';
-      $('res').querySelectorAll('button').forEach(b=>b.onclick=()=>{const x=j.results[b.dataset.i];
+      $('res').innerHTML=(j.results||[]).map((x,i)=>`<button data-i="${i}">${esc(x.name)} <small class="d">${esc([x.admin1,x.country].filter(Boolean).join(', '))}</small></button>`).join('')||'<p class="d">_ no matches</p>';
+      $('res').querySelectorAll('button').forEach(b=>b.onclick=()=>{click();const x=j.results[b.dataset.i];
         loc={lat:x.latitude,lon:x.longitude};$('place').textContent='// '+x.name+(x.admin1?', '+x.admin1:'');
         $('sbox').classList.remove('on');$('q').value='';$('res').innerHTML='';load()});
-    }catch(e){$('res').innerHTML='<p>Search unavailable</p>'}
+    }catch(e){$('res').innerHTML='<p class="d">_ search offline</p>'}
   },300)};
 
 setInterval(load,60000);
-setInterval(tick,1000);tick();
+setInterval(tick,1000);tick();render();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-fetchedAt>30000)load()});
 useGPS();
 }
